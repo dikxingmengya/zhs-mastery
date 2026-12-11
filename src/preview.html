@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实时画面 · ZhsMastery</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:#0b0f16;color:#e6edf4;font:13px/1.5 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif}
+  header{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid #1d2836;background:#0f151d}
+  .dot{width:8px;height:8px;border-radius:50%;background:#5bd6b4}
+  .url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9fb0c3;font:12px/1.4 ui-monospace,Consolas,monospace}
+  .badge{font-size:11px;color:#9fb0c3;border:1px solid #26333f;border-radius:999px;padding:2px 8px}
+  button{background:#16202b;color:#cfe0ff;border:1px solid #26333f;border-radius:7px;padding:4px 10px;font:inherit;cursor:pointer}
+  button:hover{background:#1c2938}
+  main{position:fixed;inset:37px 0 0 0;display:flex;align-items:center;justify-content:center;overflow:auto;background:#0b0f16}
+  img{width:auto;height:auto;max-width:calc(100vw - 24px);max-height:calc(100vh - 61px);object-fit:contain;display:block;background:#fff;flex:0 0 auto}
+  img.actual{max-width:none;max-height:none;cursor:grab}
+  .hint{color:#8394a8;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <span class="dot"></span>
+  <span class="url" id="url">等待画面…</span>
+  <span class="badge" id="mode">—</span>
+  <button id="fit">适应窗口</button>
+  <button id="actual">原始大小</button>
+</header>
+<main id="stage"><span class="hint" id="hint">正在连接…</span><img id="shot" alt="实时画面" hidden></main>
+<script>
+const img = document.getElementById('shot');
+const hint = document.getElementById('hint');
+const urlEl = document.getElementById('url');
+const modeEl = document.getElementById('mode');
+let actual = false;
+
+async function tick() {
+  try {
+    const r = await fetch('/api/screen', { cache: 'no-store' });
+    const j = await r.json();
+    if (j && j.ok && j.img) {
+      if (img.src !== j.img) img.src = j.img;
+      img.hidden = false; hint.hidden = true;
+      urlEl.textContent = j.url || '';
+      modeEl.textContent = j.headless ? '无头模式' : '有头模式';
+    } else {
+      img.hidden = true; hint.hidden = false;
+      hint.textContent = (j && j.reason) ? ('预览不可用：' + j.reason) : '等待浏览器…';
+      urlEl.textContent = '—';
+    }
+  } catch (e) {
+    img.hidden = true; hint.hidden = false; hint.textContent = '本地服务未响应';
+  }
+}
+document.getElementById('fit').onclick = () => { actual = false; img.classList.remove('actual'); };
+document.getElementById('actual').onclick = () => { actual = true; img.classList.add('actual'); };
+tick();
+setInterval(tick, 900);
+</script>
+</body>
+</html>

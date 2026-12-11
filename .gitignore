@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.log
+
+# 本机数据（可能含账号/密钥/缓存）
+config.json
+courses.json
+answers-cache.json
+instance.json
+instance.lock
+browser-profile/
+ui-profile/
