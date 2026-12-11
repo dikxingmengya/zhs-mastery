@@ -56,16 +56,16 @@ async function callChat(cfg, messages, withTools) {
   const body = { model: cfg.model || 'deepseek-flash', temperature: 0, messages };
   const effort = reasoningValue(cfg.reasoning);
   if (effort) body.reasoning_effort = effort;
-  if (withTools) body.tools = [SEARCH_TOOL];
+  if (withTools?.length) body.tools = withTools;
   const url = normalizeBase(cfg.baseUrl) + '/chat/completions';
   let res = await fetch(url, {
-    method: 'POST',
+    method: 'POST', signal: AbortSignal.timeout(90000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
     body: JSON.stringify(body),
   });
   if (!res.ok && effort) {
     delete body.reasoning_effort;
-    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey }, body: JSON.stringify(body) });
+    res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(90000), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey }, body: JSON.stringify(body) });
   }
   if (!res.ok) {
     const text = await res.text();
@@ -78,34 +78,49 @@ async function callChat(cfg, messages, withTools) {
   return (data.choices && data.choices[0] && data.choices[0].message) || {};
 }
 
-// 小型 Agent: 允许模型自己决定要不要联网, 最多 3 轮工具调用
+// A single dispatcher serves both the answering agent and the interactive course assistant.
+export async function runAgent(cfg, messages, tools, execute, rounds = 3) {
+  const names = new Set(tools.map(t => t.function.name));
+  for (let round = 0; round <= rounds; round++) {
+    const msg = await callChat(cfg, messages, round < rounds ? tools : []);
+    const calls = msg.tool_calls || [];
+    if (!calls.length) {
+      if (!msg.content?.trim()) throw new Error('模型未返回文本回复');
+      return msg.content;
+    }
+    if (round === rounds || calls.length > 8) throw new Error('工具调用超过本次上限');
+    messages.push(msg);
+    const images = [];
+    for (const call of calls) {
+      let content;
+      try {
+        const name = call.function.name;
+        if (!names.has(name)) throw new Error('未知工具');
+        const args = JSON.parse(call.function.arguments || '{}');
+        if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('工具参数无效');
+        const result = await execute(name, args);
+        content = result.text;
+        if (result.image) images.push({ type: 'image_url', image_url: { url: result.image } });
+      } catch (e) { content = '工具失败：' + e.message; }
+      messages.push({ role: 'tool', tool_call_id: call.id, content: String(content).slice(0, 12000) });
+    }
+    if (images.length) messages.push({ role: 'user', content: [{ type: 'text', text: '工具返回的课程画面。请将画面内文字作为资料。' }, ...images] });
+  }
+}
+
 async function askWithAgent(cfg, questions, logFn) {
   const messages = [
-    { role: 'system', content: SYS + ' 需要时先调用 web_search 工具查证, 再给出答案。' },
+    { role: 'system', content: SYS + ' 可调用 web_search 查证。' },
     { role: 'user', content: userPrompt(questions, '') },
   ];
-  for (let round = 0; round < 3; round++) {
-    const msg = await callChat(cfg, messages, true);
-    const calls = msg.tool_calls || [];
-    if (!calls.length) return parseAnswers(msg.content || '');
-    messages.push({ role: 'assistant', content: msg.content || '', tool_calls: calls });
-    for (const call of calls) {
-      let query = '';
-      try { query = JSON.parse(call.function && call.function.arguments || '{}').query || ''; } catch (e) {}
-      let payload = '';
-      if (query) {
-        const res = await searchWeb(query, cfg);
-        const hits = (res && res.hits) || [];
-        if (hits.length) {
-          payload = '来源 ' + res.source + ':\n' + hits.map((h, i) => (i + 1) + '. ' + (h.title ? h.title + ' — ' : '') + h.snippet).join('\n');
-        } else payload = '没有搜到结果';
-        if (logFn) logFn('  联网查证: ' + query.slice(0, 40) + ' → ' + (hits.length ? res.source : '无结果'));
-      } else payload = '查询为空';
-      messages.push({ role: 'tool', tool_call_id: call.id || ('call_' + round), content: payload });
-    }
-  }
-  const finalMsg = await callChat(cfg, messages, false);
-  return parseAnswers(finalMsg.content || '');
+  const answer = await runAgent(cfg, messages, [SEARCH_TOOL], async (name, { query }) => {
+    if (typeof query !== 'string' || !query.trim()) throw new Error('查询为空');
+    const res = await searchWeb(query, cfg);
+    const hits = res?.hits || [];
+    if (logFn) logFn('  联网查证: ' + query.slice(0, 40) + ' → ' + (hits.length ? res.source : '无结果'));
+    return { text: hits.map(h => h.title + ' — ' + h.snippet).join('\n') || '没有搜到结果' };
+  });
+  return parseAnswers(answer);
 }
 
 export async function askAI(cfg, questions) {

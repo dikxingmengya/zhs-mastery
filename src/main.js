@@ -11,8 +11,10 @@ import WINDOW_PS from './window.ps1';
 import { Browser, findBrowser } from './browser.js';
 import { CDP } from './cdp.js';
 import * as zhs from './zhs.js';
+import { courseAgent } from './course-agent.mjs';
 import { askAI } from './ai.js';
 import { saveConfigAtomic } from './config-store.mjs';
+import { selectWork, recordScore, firstRoundStats, faultSummary } from './mastery-run.mjs';
 import { AnswerCache } from './cache.js';
 import {
   DEFAULT_PORT,
@@ -110,6 +112,7 @@ const defaults = {
   baseUrl: 'https://api.deepseek.com/v1',
   apiKey: '',
   model: 'deepseek-flash',
+  agentModel: '',
   org: '中国石油大学（华东）',
   user: '',
   pass: '',
@@ -125,6 +128,7 @@ const defaults = {
   reasoning: 'high',
   webSearch: true,
   completeThreshold: 100,
+  maxAttempts: 8,
 };
 
 let config = { ...defaults };
@@ -148,7 +152,7 @@ const state = {
   phase: '',
   browserReady: false,
   loggedIn: false,
-  progress: { done: 0, total: 0, ok: 0, fail: 0 },
+  progress: { done: 0, total: 0, ok: 0, incomplete: 0, missing: 0, fail: 0 },
   results: [],
   logLines: [],
 };
@@ -162,6 +166,14 @@ function secretList() { return [config.pass, config.apiKey]; }
 
 function redact(value) { return redactText(value, secretList()); }
 
+const agentMessages = [];
+let agentBusy = false;
+function addAgentMessage(role, text) {
+  agentMessages.push({ role, text: redactText(text, [config.user, ...secretList()]).slice(0, 8000) });
+  if (agentMessages.length > 24) agentMessages.shift();
+  pushState();
+}
+
 function publicState(withLogs = false) {
   const out = {
     running: state.running,
@@ -171,6 +183,9 @@ function publicState(withLogs = false) {
     browserReady: state.browserReady,
     loggedIn: state.loggedIn,
     progress: { ...state.progress },
+    agentMessages, agentBusy,
+    resultCourse: state.resultCourse,
+    firstRound: firstRoundStats(state.results),
     results: state.results.map((r) => (r && r.error
       ? { ...r, error: redact(r.error) }
       : { ...r })),
@@ -323,34 +338,48 @@ function mapRefToQuestion(ref, qs) {
   return bestScore >= 0.7 ? best : null;
 }
 
-async function runMastery() {
+async function runMastery(options) {
   const c = await ensureBrowser();
   await ensureLoggedIn(c, '开始任务');
   zhs.setCourse(config.courseId, config.classId);
   await zhs.openCourseTab(c, config.courseId, config.classId);
   const threshold = Math.min(100, Math.max(1, Number(config.completeThreshold) || 100));
-  const { todo } = await zhs.scanPoints(c, log, threshold);
-  const limited = Number(config.limit) > 0 ? todo.slice(0, Number(config.limit)) : todo;
-  if (limited.length !== todo.length) log('本次只做 ' + limited.length + ' 个（上限设置）');
+  const scan = await zhs.scanPoints(c, log, threshold);
+  const limited = selectWork(scan, options, Number(config.limit));
+  const course = { courseId: config.courseId, classId: config.classId };
+  const retainRows = options && state.resultCourse?.courseId === course.courseId && state.resultCourse.classId === course.classId;
+  if (!retainRows) state.results = [];
+  state.resultCourse = course;
+  if (options) {
+    for (const id of options.pointIds) {
+      if (limited.some(p => p.id === id)) continue;
+      const point = scan.all.find(p => p.id === id);
+      if (point && point.mastery >= threshold) {
+        const row = state.results.find(r => r.id === id);
+        if (row) Object.assign(row, { mastery: point.mastery, status: '已达标', error: null, summary: null });
+        log('复查已达标，跳过：' + point.title);
+      } else log('复查未找到知识点或无法读取掌握度，跳过：' + id);
+    }
+  }
+  if (!options && limited.length !== scan.todo.length) log('本次只做 ' + limited.length + ' 个（上限设置）');
 
   const workers = Math.max(1, Math.min(6, Number(config.workers) || 1));
-  state.progress = { done: 0, total: limited.length, ok: 0, fail: 0 };
-  state.results = [];
+  state.progress = { done: 0, total: limited.length, ok: 0, incomplete: 0, missing: 0, fail: 0 };
   pushState();
   const queue = [...limited];
   let finished = 0;
 
   const worker = async (idx) => {
     let wc = c;
-    if (idx > 0 || workers > 1) {
+    if (idx > 0) {
       try {
         const t = await browser.newTab('https://ai-smart-course-student-pro.zhihuishu.com/singleCourse/knowledgeStudy/' + config.courseId + '/' + config.classId);
         wc = await CDP.connect(browser.port, t.id);
         wc.targetId = t.id;
         log('工作进程 #' + (idx + 1) + ' 已就绪');
       } catch (e) {
-        log('工作进程 #' + (idx + 1) + ' 启动失败, 退回主标签: ' + e.message);
-        wc = c;
+        log('工作进程 #' + (idx + 1) + ' 启动失败，由其他标签继续处理队列: ' + e.message);
+        return;
       }
     }
     while (queue.length) {
@@ -360,98 +389,121 @@ async function runMastery() {
       state.phase = '知识点 ' + n + '/' + limited.length + ' · ' + p.title;
       pushState();
       log('=== [' + n + '/' + limited.length + '] ' + p.title + '  (进程#' + (idx + 1) + ')');
+      const row = { id: p.id, trace: [], title: p.title, stage: '打开练习', attempt: 0, mastery: null, correct: null, status: '进行中' };
+      const previous = state.results.findIndex(r => r.id === p.id);
+      if (previous < 0) state.results.push(row);
+      else {
+        if (options && !options.trial) row.firstScore = state.results[previous].firstScore ?? null;
+        state.results[previous] = row;
+      }
+      const setStage = stage => {
+        row.stage = stage;
+        row.trace.push(new Date().toISOString() + ' · 第 ' + row.attempt + ' 轮 · ' + stage);
+        if (row.trace.length > 12) row.trace.shift();
+        pushState();
+      };
       try {
         previewCdp = wc;
-        // 掌握度要连续满分才会涨到 100%: 未达标就重做同一知识点
         const singleAsk = async (q) => {
           const one = await askAI({ ...config, logFn: log }, [{ typeText: q.typeText || '单选题', stem: q.stem, options: q.options }]);
           return one[1] || '';
         };
-        const MAX_TRY = 8;
+        const configuredAttempts = Number(config.maxAttempts);
+        const validBudget = Number.isInteger(configuredAttempts) && configuredAttempts >= 1 && configuredAttempts <= 8;
+        const maxAttempts = options?.trial ? 1 : (validBudget ? configuredAttempts : 8);
         let res = null;
-        let perfectStreak = 0;
-        for (let attempt = 1; attempt <= MAX_TRY; attempt++) {
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           if (stopFlag) break;
+          row.attempt = attempt;
+          row.lastScore = null;
+          setStage('打开练习');
           await zhs.openPointExam(wc, p.id, log, p.title);
-          const qs = await zhs.collectExam(wc, log);
+          setStage('读取题目');
+          const { questions: qs, total } = await zhs.collectExam(wc, log);
           if (!qs.length) throw new Error('没抓到题目');
 
           // 先查缓存, 只把没见过的题交给 AI
           const answers = {};
           const unknown = [];
-          const usedCache = [];
+          const usedCache = new Set();
           for (const q of qs) {
             const hit = answerCache.resolve(q.stem, q.options);
-            if (hit) { answers[q.index] = hit; usedCache.push(q); } else unknown.push(q);
+            if (hit) { answers[q.index] = hit; usedCache.add(q.index); } else unknown.push(q);
           }
           if (Object.keys(answers).length) log('  缓存命中 ' + Object.keys(answers).length + '/' + qs.length + ' 题');
           if (unknown.length) {
             log('  题目 ' + qs.length + ' 道, 问 AI ' + unknown.length + ' 道…' + (attempt > 1 ? ' (第 ' + attempt + ' 轮)' : ''));
+            setStage('请求 AI 答案');
             const got = await askAI({ ...config, logFn: log }, unknown);
-            for (const q of unknown) {
+            for (const [index, q] of unknown.entries()) {
               // askAI 以子集下标返回, 这里按顺序映射回真实题号
-              const sub = unknown.indexOf(q) + 1;
-              const a = got[sub] || got[q.index];
+              const a = got[index + 1];
               if (a) answers[q.index] = a;
             }
           } else {
             log('  全部命中缓存, 直接作答 (第 ' + attempt + ' 轮)');
           }
 
-          let r;
+          setStage('作答');
           if (config.apiMode) {
-            try { r = await zhs.answerExamApi(wc, qs, answers, log); }
-            catch (e) { log('  接口模式失败(' + e.message + '), 回退点击'); r = await zhs.answerExam(wc, qs, answers, log, () => stopFlag, singleAsk); }
+            try { await zhs.answerExamApi(wc, qs, answers, log); }
+            catch (e) { log('  接口模式失败(' + e.message + '), 回退点击'); await zhs.answerExam(wc, qs, answers, log, () => stopFlag, singleAsk); }
           } else {
-            r = await zhs.answerExam(wc, qs, answers, log, () => stopFlag, singleAsk);
+            await zhs.answerExam(wc, qs, answers, log, () => stopFlag, singleAsk);
           }
+          const r = await zhs.submitAndReadResult(wc, setStage);
           res = r;
-          log('  第 ' + attempt + ' 轮: 掌握度 ' + r.mastery + '%, 答对 ' + r.correct + '/' + qs.length);
+          row.correct = r.correct;
+          recordScore(row, r.correct, total);
+          if (r.mastery === null) break;
+          row.mastery = r.mastery;
+          pushState();
+          log('  第 ' + attempt + ' 轮: 掌握度 ' + r.mastery + '%, 答对 ' + (r.correct ?? '未知') + '/' + total);
 
           // 把结果页的参考答案收进缓存, 下一轮直接用
           try {
             const refs = await zhs.collectResultAnswers(wc, log);
             let added = 0;
-            // 结果页只对错题给「参考答案」, 这里把整卷都补全:
-            // 有参考答案的用参考答案, 没给的说明我们答对了, 直接用我们自己的作答
             const byStem = new Map();
             for (const it of refs) {
               if (it.index && qs[it.index - 1]) { byStem.set(it.index, it.answer); continue; }
               const mapped = mapRefToQuestion(it, qs);
               if (mapped) byStem.set(mapped.index, it.answer);
             }
-            let filled = 0;
             for (const q of qs) {
               const ref = byStem.get(q.index);
-              const own = answers[q.index];
-              const finalAns = ref || own;
-              if (!finalAns) continue;
-              if (answerCache.set(q.stem, finalAns, q.options)) { added++; if (!ref) filled++; }
+              if (ref) {
+                if (answerCache.set(q.stem, ref, q.options)) added++;
+              } else if (r.correct !== null && r.correct < qs.length && usedCache.has(q.index)) {
+                answerCache.del(q.stem);
+              }
             }
-            if (filled) log('  ' + filled + ' 道没有参考答案的题按本次作答补全(应该是答对的)');
-            if (added) log('  新增 ' + added + ' 条参考答案到缓存');
-          } catch (e) { /* ignore */ }
+            if (added) log('  已更新 ' + added + ' 条参考答案');
+          } catch (e) { log('  读取参考答案失败: ' + e.message); }
 
-          const perfect = (typeof r.correct === 'number' && r.correct >= qs.length);
-          if (!perfect && usedCache.length) {
-            // 本轮有缓存答案但没满分: 缓存里可能有错, 清掉这些条目下轮重新问 AI
-            let dropped = 0;
-            for (const q of usedCache) { if (answerCache.del(q.stem)) dropped++; }
-            if (dropped) log('  未满分, 清掉 ' + dropped + ' 条可疑缓存, 下一轮重新作答');
-          }
-          perfectStreak = perfect ? perfectStreak + 1 : 0;
-          if (typeof r.mastery === 'number' && r.mastery >= threshold) { log('  掌握度 ' + r.mastery + '% ≥ ' + threshold + '%, 达标'); break; }
-          if (perfectStreak >= 3) { log('  已连续 ' + perfectStreak + ' 次满分, 视为达标'); break; }
-          if (attempt < MAX_TRY) log('  未达标(连满 ' + perfectStreak + '/3), 继续做同一知识点…');
+          if (r.mastery >= threshold) break;
+          if (attempt < maxAttempts) log('  未达标，继续做同一知识点');
         }
-        state.progress.done++; state.progress.ok++;
-        state.results.push({ title: p.title, mastery: res ? res.mastery : null, correct: res ? res.correct : null });
-        log('  ✔ ' + p.title + ' 最终掌握度 ' + (res ? res.mastery : '?') + '%');
+        if (stopFlag) { row.status = '已停止'; pushState(); break; }
+        row.status = zhs.masteryOutcome(res, threshold);
+        state.progress.done++;
+        if (row.status === '未读到结果') {
+          state.progress.missing++;
+        } else if (row.status === '已达标') {
+          state.progress.ok++;
+        } else {
+          state.progress.incomplete++;
+        }
+        log('  ' + p.title + ' · 第 ' + row.attempt + ' 轮 · ' + row.status);
       } catch (e) {
+        if (stopFlag) { row.status = '已停止'; pushState(); break; }
         state.progress.done++; state.progress.fail++;
-        state.results.push({ title: p.title, error: e.message });
-        log('  ✘ ' + e.message);
+        const reason = row.stage + '：' + (e.message || String(e));
+        row.status = '运行错误';
+        row.error = reason;
+        log('  ✘ ' + p.title + ' · ' + reason);
       }
+      if (row.error || row.status === '未读到结果') row.summary = faultSummary(row, VERSION, [config.user, config.pass, config.apiKey]);
       pushState();
     }
   };
@@ -469,11 +521,11 @@ async function runVideo() {
   await zhs.videoWatch(c, log, () => stopFlag, Number(config.rate) || 1.5);
 }
 
-async function runTask(mode) {
+async function runTask(mode, options) {
   stopFlag = false;
   try {
     if ((mode === 'mastery' || mode === 'both') && !config.apiKey) throw new Error('请先填写 API Key');
-    if (mode === 'mastery' || mode === 'both') await runMastery();
+    if (mode === 'mastery' || mode === 'both') await runMastery(options);
     if ((mode === 'video' || mode === 'both') && !stopFlag) await runVideo();
     log('任务结束');
   } catch (e) {
@@ -691,7 +743,7 @@ const routes = new Map([
         throw new HttpError(400, '请先填写 courseId 和 classId');
       }
       const points = await exclusive('scan-points', () => scanPoints());
-      send(res, 200, { ok: true, todo: points.todo.length, all: points.all.length });
+      send(res, 200, { ok: true, todo: points.todo.length, all: points.all.length, points: points.todo, courseId: config.courseId, classId: config.classId });
     },
   }],
   ['/api/run', {
@@ -703,8 +755,18 @@ const routes = new Map([
       if ((mode === 'mastery' || mode === 'both') && !config.apiKey) {
         throw new HttpError(400, '请先填写 API Key');
       }
+      let options;
+      if ('pointIds' in body || 'trial' in body) {
+        if (mode !== 'mastery' || !Array.isArray(body.pointIds) || !body.pointIds.length ||
+            !body.pointIds.every(id => typeof id === 'string' && id.trim()) ||
+            ('trial' in body && typeof body.trial !== 'boolean') || (body.trial && body.pointIds.length !== 1)) {
+          throw new HttpError(400, '请选择有效的知识点；单点试跑只接受一个知识点');
+        }
+        if (body.courseId !== config.courseId || body.classId !== config.classId) throw new HttpError(409, '课程已切换，请重新扫描');
+        options = { pointIds: [...new Set(body.pointIds)], trial: body.trial === true };
+      }
       const token = beginExclusive('run', true);
-      runTask(mode)
+      runTask(mode, options)
         .catch((e) => log('任务中断: ' + e.message))
         .finally(() => endExclusive(token));
       send(res, 202, { started: true, mode });
@@ -727,6 +789,62 @@ const routes = new Map([
   ['/api/courses', {
     methods: ['GET'],
     handler: (req, res) => send(res, 200, { list: courses }),
+  }],
+  ['/api/task-summary', {
+    methods: ['GET'],
+    handler: (req, res) => send(res, 200, {
+      course: state.resultCourse, progress: state.progress, firstRound: firstRoundStats(state.results),
+      results: state.results.map(({ title, status, mastery, attempt }) => ({ title, status, mastery, attempt })),
+    }),
+  }],
+  ['/api/agent', {
+    methods: ['POST'],
+    handler: async (req, res) => {
+      const body = await readJson(req, 2 * 1024 * 1024);
+      if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 4000) throw new HttpError(400, '请输入 1–4000 字的消息');
+      if (body.image !== undefined && (typeof body.image !== 'string' ||
+          !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(body.image))) throw new HttpError(400, '图片格式无效');
+      if (!config.apiKey) throw new HttpError(400, '请先填写模型 API Key');
+      if (agentBusy) throw new HttpError(409, '课程助手正在回复');
+      agentBusy = true;
+      const agentConfig = { ...config, model: String(config.agentModel || '').trim() || config.model };
+      let token;
+      const history = agentMessages.slice(-10).map(m => ({ role: m.role, content: m.text }));
+      addAgentMessage('user', body.text);
+      let tab, client;
+      const execute = async () => {
+        try {
+          const answer = await courseAgent(agentConfig, { text: body.text, image: body.image, history }, {
+            page: async () => {
+              if (!token) token = beginExclusive('agent');
+              await ensureBrowser();
+              tab = await browser.newTab('about:blank');
+              client = await CDP.connect(browser.port, tab.id);
+              return client;
+            },
+            readApi: async resource => {
+              const reply = await fetch(publicUrl + 'api/' + resource, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+              if (!reply.ok) throw new Error('本地接口返回 ' + reply.status);
+              return reply.json();
+            },
+            message: text => addAgentMessage('assistant', text),
+          });
+          addAgentMessage('assistant', answer);
+        } catch (e) {
+          addAgentMessage('assistant', '助手出错：' + e.message);
+        } finally {
+          client?.close();
+          try { if (tab) await browser.closeTab(tab.id); }
+          finally {
+            agentBusy = false;
+            if (token) endExclusive(token);
+            else pushState();
+          }
+        }
+      };
+      void execute().catch(e => log('助手清理失败：' + e.message));
+      send(res, 202, { started: true });
+    },
   }],
   ['/api/cache', {
     methods: ['GET'],

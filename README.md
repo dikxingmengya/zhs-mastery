@@ -70,6 +70,20 @@ ZhsMastery.exe --version
 - 支持键盘操作：tab 上左右方向键切换页面，`Ctrl+Enter` 启动任务，`Esc` 关闭提示。
 - 远端课程名、日志、结果均以纯文本渲染，不拼 HTML。
 
+### 试跑、重试和成绩
+
+扫描知识点后，在下拉列表按名称选择一个待提升项，点「单点试跑一轮」。结果表可以勾选多个知识点再点「重试选中知识点」。两种操作都会重新扫描当前课程，只处理仍低于阈值的选中项。单点试跑的轮数只对本次生效。
+
+结果表展示首轮和末轮的答对数、总题数。表内首轮正确率按完整成绩的总答对数除以总题数计算，并列出缺成绩的项数。勾选重试会保留原首轮成绩；另开一次单点试跑会为该点重新记录首轮。运行错误或未读到结果时，可以从对应行复制已遮盖配置账号、密码和密钥的故障摘要。结果表保存在当前服务进程的内存中。
+
+### 课程助手
+
+在「账号」设置兼容 Chat Completions 的模型和 API Key。助手模型可以单独指定，留空沿用答题模型。给助手选择支持 function calling 的模型；附图和课程截图识别还需要模型支持图像输入。图片会发送至已配置的模型服务。
+
+在「运行 → 课程助手」发送任务，可附一张 PNG、JPEG 或 WebP 图片，也可以继续回复。例如输入「查看上次有哪些知识点未达标」，或者登录并保存好课程后输入「打开当前课程，将第一个知识点滚到画面中央，识别截图里的内容」。助手使用本地浏览器配置和独立标签页，支持打开课程、读页面、滚动和定位知识点。本地接口工具可读取课程、任务摘要、缓存数量和服务状态。
+
+进度消息和最终回复都会出现在面板。服务在内存中保留最近 24 条文字消息，下一次提问带上最近 10 条文字作为上下文，图片仅随当次请求传递。任务执行期间仍可查询本地统计；浏览器被任务占用时，助手会收到工具错误。
+
 ## 本地 HTTP API
 
 默认地址：`http://127.0.0.1:39217/`。除 `/`、`/index.html` 返回面板 HTML 外，API 响应均为 JSON。
@@ -80,10 +94,12 @@ ZhsMastery.exe --version
 | GET | `/api/state` | 完整状态（含 `logLines`；`config.pass/apiKey` 已掩码） |
 | GET | `/api/events` | SSE；首帧为 `{type:"state",full:true,state}`，之后增量 `state`/`log` |
 | POST | `/api/config` | 局部更新配置；未知字段忽略但保留磁盘旧值；`******` 保留原密钥；浏览器任务进行中返回 `409`；原子替换成功后才生效 |
+| POST | `/api/agent` | 发起一轮助手对话，传 `text`，可附 `image`（图片 data URL）。返回 202，回复见状态或 SSE 的 `agentMessages` |
+| GET | `/api/task-summary` | 最近任务进度、首轮统计和各知识点结果 |
 | POST | `/api/login` | 使用已保存账号启动 CAS 登录（异步，立即返回 `202`） |
 | POST | `/api/scan-courses` | 扫描课程（等待扫描完成后返回列表；独占浏览器） |
-| POST | `/api/scan-points` | 扫描知识点（独占浏览器） |
-| POST | `/api/run` | 启动任务，`{"mode":"mastery"\|"video"\|"both"}` |
+| POST | `/api/scan-points` | 扫描知识点，返回计数和待提升项列表 `points`（独占浏览器） |
+| POST | `/api/run` | 启动任务，`mode` 支持 mastery、video、both。定向掌握度任务另传 `courseId`、`classId`、`pointIds`，单点试跑加 `trial: true` |
 | POST | `/api/stop` | 请求停止当前任务 |
 | POST | `/api/theme` | `{"dark":true\|false}`；API-only 下不会创建标题栏 |
 | POST | `/api/test-ai` | 用当前 AI 配置发一次最小测试请求 |
@@ -105,7 +121,7 @@ Invoke-RestMethod -Method Post -Uri "$base/api/stop" `
 
 - 仅监听 `127.0.0.1`；`Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`，防止 DNS 重绑定。端口 80 同时接受省略默认端口的 `127.0.0.1` / `localhost`。
 - 浏览器请求若带 `Origin`，必须是同端口回环源；端口 80 的 `http://127.0.0.1` 规范化 Origin 同样接受。`Sec-Fetch-Site` 为 `cross-site` / `same-site` 时拒绝；无 `Origin` 的本地 CLI / 托盘请求不受影响。
-- JSON 请求体上限 **64 KiB**；非空请求体必须是 `application/json` 且为 JSON 对象。
+- 普通 JSON 请求体上限 **64 KiB**，支持附图的 `/api/agent` 为 **2 MiB**；非空请求体必须是 `application/json` 且为 JSON 对象。
 - 错误码：畸形 JSON `400`、错误方法 `405`（带 `Allow`）、非 JSON `415`、超限 `413`、跨站/非法 Host `403`、浏览器操作并发或任务中改配置 `409`、配置磁盘写入失败 `500`。
 - 同一时间只允许一个独占浏览器操作（登录 / 扫描 / 运行）；重复启动返回 `409`，不会并发拉起多个浏览器流程。任务进行中拒绝 `/api/config` 修改，避免课程/提供商中途变化。
 - `config` 只接受已知字段并做类型/范围校验；`workers` 1–6，`rate` 0.5–4，`limit` 0–100000，`mode` 为三种合法值。配置先写临时文件并原子替换，失败时保留旧配置和旧内存状态。

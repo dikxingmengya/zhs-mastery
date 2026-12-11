@@ -252,7 +252,13 @@ export async function openPointExam(cdp, kid, log, title) {
   let lastErr = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
     checkStop();
-    await cdp.goto(url, 2500);
+    try {
+      await cdp.goto(url, 2500);
+    } catch (e) {
+      if (!/超时|timeout|页面加载失败/i.test(e.message) || attempt === 3) throw e;
+      log('  加载超时，第 ' + attempt + ' 次打开练习失败，重试');
+      continue;
+    }
     const ready = await waitDom(cdp, '(() => { const els = [...document.querySelectorAll("*")].filter(x => x.children.length === 0 && (x.textContent || "").trim().startsWith("去提升")); for (const el of els) { const r = el.getBoundingClientRect(); if (r.width > 4 && r.height > 4) return 1; } return 0; })()', 45000);
     if (!ready) { lastErr = '掌握度页未渲染'; log('  第 ' + attempt + ' 次: 掌握度页 ' + 45 + 's 内没渲染出来, 重试'); continue; }
     const clicked = await realClick(cdp, JS_TISHENG_RECT);
@@ -382,9 +388,9 @@ export async function collectExam(cdp, log) {
       q.index = i;
       qs.push(q);
     }
-    return qs;
+    return { questions: qs, total: n };
   }
-  return qs;
+  return { questions: qs, total: n };
 }
 
 export async function answerExam(cdp, qs, answers, log, shouldStop, askFor) {
@@ -475,26 +481,46 @@ export async function answerExam(cdp, qs, answers, log, shouldStop, askFor) {
     log('  提示: 答题卡仍有 ' + pendingList.length + ' 格显示未作答(题号 ' + pendingList.join(',') + '), 当前进度 ' + progress + '%, 继续交卷');
   }
 
-  if (!(await cdp.eval(JS_SUBMIT))) throw new Error('找不到提交按钮');
-  await sleep(1500);
-  await cdp.eval('(() => { const b = [...document.querySelectorAll(".el-dialog button")].filter(x => x.getBoundingClientRect().height > 0).find(x => /确定|确认|交卷/.test(x.innerText)); if (b) b.click(); })()');
-  // 等结果页渲染完再解析(最多 20 秒); 若还停在练习页就再点一次提交
-  let body = '';
-  for (let i = 0; i < 20; i++) {
-    await pause(1000);
-    body = await cdp.eval('document.body.innerText.slice(0, 400)').catch(() => '');
-    if (/\d+%\s*掌握度/.test(body)) break;
-    if (i === 8) {
-      const still = await cdp.eval('location.href').catch(() => '');
-      if (/studentReviewTestOrExam/.test(still)) {
-        await cdp.eval(JS_SUBMIT).catch(() => {});
-        await cdp.eval('(() => { const b = [...document.querySelectorAll(".el-dialog button")].filter(x => x.getBoundingClientRect().height > 0).find(x => /确定|确认|交卷/.test(x.innerText)); if (b) b.click(); })()').catch(() => {});
-      }
+}
+
+export function masteryOutcome(result, threshold) {
+  if (result?.mastery == null) return '未读到结果';
+  return result.mastery >= threshold ? '已达标' : '未达标';
+}
+
+// Once submission starts, a lost browser reply is ambiguous. Only read the page afterwards.
+export async function submitAndReadResult(cdp, setStage, wait = pause) {
+  checkStop();
+  setStage('提交练习');
+  let clicked;
+  try {
+    clicked = await cdp.eval(JS_SUBMIT);
+    if (clicked) {
+      await wait(1500);
+      await cdp.eval('(() => { const b = [...document.querySelectorAll(".el-dialog button")].filter(x => x.getBoundingClientRect().height > 0).find(x => /确定|确认|交卷/.test(x.innerText)); if (b) b.click(); })()');
+    }
+  } catch (e) {
+    if (e instanceof StopError) throw e;
+    // Navigation can close the execution context after the click has already landed.
+  }
+  if (clicked === false) throw new Error('找不到提交按钮');
+  setStage('核对提交结果');
+  let correct = null;
+  const deadline = Date.now() + 20000;
+  for (let read = 0; read < 20 && Date.now() < deadline; read++) {
+    await wait(1000);
+    const remaining = Math.max(1, deadline - Date.now());
+    const body = await cdp.eval('document.querySelector(".reviewDone")?.getBoundingClientRect().height > 0 ? "" : document.body.innerText', Math.min(2000, remaining)).catch(() => '');
+    const text = String(body || '');
+    const mastery = text.match(/(\d+(?:\.\d+)?)\s*[%％]\s*掌握度/) ||
+      text.match(/掌握度\s*[：:]?\s*(\d+(?:\.\d+)?)\s*[%％]/);
+    const count = text.match(/已答对\s*[：:]?\s*(\d+)/);
+    if (count) correct = Number(count[1]);
+    if (mastery && Number(mastery[1]) <= 100) {
+      return { mastery: Number(mastery[1]), correct, warn: /还有题目没有完成/.test(text) };
     }
   }
-  const m = body.match(/(\d+)%\s*掌握度/);
-  const r = body.match(/已答对\s*(\d+)/);
-  return { mastery: m ? Number(m[1]) : null, correct: r ? Number(r[1]) : null, warn: /还有题目没有完成/.test(body) };
+  return { mastery: null, correct, warn: false };
 }
 
 // ---------- 视频 ----------
@@ -599,15 +625,7 @@ export async function answerExamApi(cdp, qs, answers, log) {
     await sleep(900);
   }
 
-  // 交卷: 沿用页面按钮(接口 submit 的载荷结构未采集)
-  if (!(await cdp.eval(JS_SUBMIT))) throw new Error('找不到提交按钮');
-  await sleep(1500);
-  await cdp.eval('(() => { const b = [...document.querySelectorAll(".el-dialog button")].filter(x => x.getBoundingClientRect().height > 0).find(x => /确定|确认|交卷/.test(x.innerText)); if (b) b.click(); })()');
-  await sleep(4500);
-  const body = await cdp.eval('document.body.innerText.slice(0, 300)');
-  const m = body.match(/(\\d+)%\\s*掌握度/);
-  const r = body.match(/已答对\\s*(\\d+)/);
-  return { mastery: m ? Number(m[1]) : null, correct: r ? Number(r[1]) : null, warn: /还有题目没有完成/.test(body) };
+
 }
 
 // ---------- 从结果页解析参考答案 ----------

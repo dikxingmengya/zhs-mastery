@@ -17,9 +17,6 @@ export class CDP {
     await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
     const c = new CDP(ws);
     c.targetId = page.id;
-    // 无头/后台标签页会被 Chromium 降频, SPA 可能一直停在骨架屏
-    try { await c.send('Emulation.setFocusEmulationEnabled', { enabled: true }, 5000); } catch (e) {}
-    try { await c.send('Page.bringToFront', {}, 5000); } catch (e) {}
     ws.onmessage = ev => {
       const m = JSON.parse(ev.data);
       if (m.id && c.pending.has(m.id)) {
@@ -27,6 +24,13 @@ export class CDP {
         m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result);
       } else if (m.method && c.onEvent) c.onEvent(m);
     };
+    ws.onclose = () => {
+      for (const pending of c.pending.values()) pending.rej(new Error('浏览器页面连接已断开'));
+      c.pending.clear();
+    };
+    // 无头/后台标签页会被 Chromium 降频, SPA 可能一直停在骨架屏
+    try { await c.send('Emulation.setFocusEmulationEnabled', { enabled: true }, 5000); } catch (e) {}
+    try { await c.send('Page.bringToFront', {}, 5000); } catch (e) {}
     return c;
   }
   send(method, params = {}, timeoutMs = 45000) {
@@ -44,8 +48,8 @@ export class CDP {
       catch (e) { clearTimeout(timer); this.pending.delete(id); rej(e); }
     });
   }
-  async eval(expression) {
-    const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true });
+  async eval(expression, timeoutMs) {
+    const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true }, timeoutMs);
     if (r.exceptionDetails) throw new Error(String(r.exceptionDetails.text || JSON.stringify(r.exceptionDetails)).slice(0, 200));
     return r.result ? r.result.value : undefined;
   }

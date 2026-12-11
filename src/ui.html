@@ -166,7 +166,39 @@ td{overflow-wrap:anywhere}
 .note-list{margin:0;padding-left:18px;font-size:12px;line-height:1.7;color:var(--text-soft)}
 .note-list li+li{margin-top:4px}
 
+#agentMessages{max-height:260px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+#agentMessages p{padding:8px 12px;border-left:3px solid var(--accent-line);background:var(--surface-2)}
+#agentPrompt{width:100%;resize:vertical;padding:8px;border:1px solid var(--line-strong);border-radius:7px;background:var(--field)}
+/* Run workspace */
+#view-run .page-heading{align-items:center;margin:6px 0 20px}
+#view-run h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04em}
+#view-run .grid{grid-template-columns:minmax(295px,.76fr) minmax(0,1.55fr);align-items:start}
+#view-run .card-head{padding:15px 18px}
+#view-run .card-head h2{font-size:15px;letter-spacing:0;color:var(--text)}
+#view-run .card-body{padding:18px}
+#view-run .btn:not(.small),#view-run select{min-height:36px}
+.course-details{margin:0 0 14px;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}
+.course-details summary{cursor:pointer;color:var(--text-soft);font-size:12px}
+.course-details[open] summary{margin-bottom:10px}
+.course-details .field:last-child{margin-bottom:0}
+#trialControls{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+#statusCard .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;background:var(--surface-2);border-radius:8px;padding:10px}
+#statusCard .stat{padding:2px 4px}
+#statusCard .stats b{font-size:19px}
+#statusCard .ok{color:var(--good)}
+#statusCard .bad{color:var(--danger)}
+.result-warn{color:var(--warn)}
+.result-tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:16px}
+#firstRoundStats{font-size:12px;color:var(--text-soft);margin:0;font-variant-numeric:tabular-nums}
+#statusCard .table{max-height:360px}
+#statusCard table{min-width:485px;font-size:12px}
+#statusCard th,#statusCard td{padding:9px 8px}
+#statusCard th:nth-child(n+3),#statusCard td:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
+#resultBody input[type=checkbox]{width:15px;height:15px;margin:0 6px 0 0;vertical-align:middle;accent-color:var(--accent)}
+#resultBody td[colspan]{text-align:center;padding:28px 10px}
+#statusCard .run-line b{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:960px){
+  #view-run .grid{grid-template-columns:minmax(0,1fr)}
   .grid{grid-template-columns:1fr}
   .header-inner{flex-wrap:wrap;gap:10px 14px;padding:8px 0}
   .header-tools{width:100%;justify-content:flex-start;margin-left:0}
@@ -174,6 +206,10 @@ td{overflow-wrap:anywhere}
 }
 @media(max-width:640px){
   .page,.header-inner{width:calc(100% - 24px)}
+  #view-run .page-heading{align-items:stretch}
+  #view-run .card-body,#view-run .card-head{padding:12px}
+  #statusCard .stats{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:10px}
+  #view-run .log-toolbar{flex-wrap:wrap;justify-content:flex-end}
   .brand-sub{display:none}
   .page-heading{align-items:flex-start;flex-direction:column;gap:10px}
   .page-heading .btns{width:100%}
@@ -231,7 +267,7 @@ td{overflow-wrap:anywhere}
   <section id="view-run" role="tabpanel" aria-labelledby="tab-run" tabindex="0">
     <div class="page-heading">
       <div>
-        <h1>提升掌握度 / 自动看视频</h1>
+        <h1>课程任务</h1>
         <p class="page-subtitle" id="dirline">便携模式 · 正在读取数据目录…</p>
       </div>
       <div class="btns">
@@ -242,17 +278,19 @@ td{overflow-wrap:anywhere}
 
     <div class="grid">
       <div class="card">
-        <div class="card-head"><h2>课程与任务</h2><span class="hint" id="courseHint">选择课程后自动填 ID</span></div>
+        <div class="card-head"><h2>任务设置</h2></div>
         <div class="card-body">
           <div class="field-row">
             <label class="field"><i>我的课程</i><select id="courseSel"><option value="">— 请先扫描 —</option></select></label>
             <button class="btn" id="btnScanCourses" data-lock>扫描我的课程</button>
           </div>
+          <details class="course-details" id="courseDetails"><summary>手动编辑课程信息</summary>
           <div class="row">
-            <label class="field"><i>courseId</i><input id="courseId" inputmode="numeric" placeholder="课程 ID" autocomplete="off"></label>
-            <label class="field"><i>classId</i><input id="classId" inputmode="numeric" placeholder="班级 ID" autocomplete="off"></label>
+            <label class="field"><i>课程 ID</i><input id="courseId" inputmode="numeric" placeholder="课程 ID" autocomplete="off"></label>
+            <label class="field"><i>班级 ID</i><input id="classId" inputmode="numeric" placeholder="班级 ID" autocomplete="off"></label>
           </div>
           <label class="field"><i>课程名</i><input id="courseName" placeholder="《大学体育与体质健康》体育（4-1）" autocomplete="off"></label>
+          </details>
           <fieldset class="mode-field">
             <legend>任务模式</legend>
             <div class="seg" id="modeSeg" role="group" aria-label="任务模式">
@@ -266,7 +304,9 @@ td{overflow-wrap:anywhere}
               <div class="slider"><input id="rate" type="range" min="1" max="2" step="0.1" value="1.5" aria-label="视频倍速"></div></label>
             <label class="field" style="margin-bottom:0"><i>本次最多 <span class="val" id="limitVal">全部</span></i><input id="limit" type="number" min="0" step="1" inputmode="numeric" placeholder="0=全部" aria-label="本次最多知识点数量"></label>
           </div>
-          <div class="btns" style="margin-top:10px"><button class="btn" id="btnScanPoints" data-lock>扫描知识点（看剩余）</button></div>
+          <div class="btns" style="margin-top:10px"><button class="btn" id="btnScanPoints" data-lock>扫描知识点</button></div>
+          <div id="trialControls" hidden><label class="field"><i>选择待提升的知识点</i><select id="trialPoint"></select></label>
+            <button class="btn" id="btnTrial" data-lock>单点试跑一轮</button></div>
         </div>
       </div>
 
@@ -276,33 +316,38 @@ td{overflow-wrap:anywhere}
           <div class="prog" id="progressBar" role="progressbar" aria-label="任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0 / 0"><i id="bar"></i></div>
           <div class="stats">
             <div class="stat"><span class="k">进度</span><b><span id="sDone">0</span><span class="muted"> / <span id="sTotal">0</span></span></b></div>
-            <div class="stat"><span class="k">成功</span><b id="sOk" class="ok">0</b></div>
-            <div class="stat"><span class="k">失败</span><b id="sFail" class="bad">0</b></div>
+            <div class="stat"><span class="k">已达标</span><b id="sOk" class="ok">0</b></div>
+            <div class="stat"><span class="k">未达标</span><b id="sIncomplete">0</b></div>
+            <div class="stat"><span class="k">未读到结果</span><b id="sMissing">0</b></div>
+            <div class="stat"><span class="k">运行错误</span><b id="sFail" class="bad">0</b></div>
           </div>
+          <div class="result-tools"><p id="firstRoundStats" class="hint"></p>
+          <button class="btn" id="btnRetry" data-lock>重试选中知识点</button></div>
           <div class="table" tabindex="0" aria-label="任务结果列表">
-            <table><thead><tr><th style="width:62%">知识点</th><th>掌握度</th><th>答对</th></tr></thead>
-            <tbody id="resultBody"><tr><td colspan="3" class="muted">暂无记录</td></tr></tbody></table>
+            <table><thead><tr><th>知识点</th><th>轮数 / 状态</th><th>最近掌握度</th><th>首轮答对 / 总题数</th><th>末轮答对 / 总题数</th></tr></thead>
+            <tbody id="resultBody"><tr><td colspan="5" class="muted">暂无记录</td></tr></tbody></table>
           </div>
           <p class="run-line"><span>当前阶段</span><b id="runPhase">空闲</b></p>
         </div>
       </div>
     </div>
 
-    <div class="card" style="margin-top:14px">
-      <div class="card-head">
-        <h2>实时画面</h2>
-        <span class="hint" id="previewUrl">独立窗口显示，不再裁切</span>
+    <section class="card" style="margin-top:14px" aria-labelledby="agentHeading">
+      <div class="card-head"><h2 id="agentHeading">课程助手</h2></div>
+      <div class="card-body">
+        <div id="agentMessages" role="log" aria-live="polite"></div>
+        <form id="agentForm">
+          <label class="field"><i>消息</i><textarea id="agentPrompt" rows="2" maxlength="4000" required placeholder="例如：查看上次任务中未达标的知识点"></textarea></label>
+          <div class="btns"><label class="field"><i>附图（可选，最大 1.4 MiB）</i><input type="file" id="agentImage" accept="image/png,image/jpeg,image/webp"></label>
+          <button class="btn primary" id="agentSend">发送消息</button></div>
+        </form>
       </div>
-      <div class="card-body" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-        <button class="btn primary" id="btnPreview">打开实时画面窗口</button>
-        <span class="muted" style="font-size:12px">单独一个窗口，可选择「适应窗口 / 原始大小」，运行中每 0.9 秒刷新。</span>
-      </div>
-    </div>
-
+    </section>
     <div class="card" style="margin-top:14px">
       <div class="card-head">
         <h2>运行日志</h2>
         <div class="log-toolbar">
+          <button class="btn small" id="btnPreview">打开实时画面</button>
           <label class="check"><input type="checkbox" id="autoScroll" checked><span>自动滚动</span></label>
           <button class="btn small" id="btnClearLog" title="只清空当前页面上的日志视图">清空视图</button>
         </div>
@@ -338,7 +383,8 @@ td{overflow-wrap:anywhere}
         <div class="card-body">
           <label class="field"><i>Base URL</i><input id="baseUrl" placeholder="https://api.deepseek.com/v1" autocomplete="off"></label>
           <div class="row">
-            <label class="field"><i>模型</i><input id="model" placeholder="deepseek-flash" autocomplete="off"></label>
+            <label class="field"><i>助手模型（支持工具与图片，留空沿用答题模型）</i><input id="agentModel" autocomplete="off"></label>
+            <label class="field"><i>答题模型</i><input id="model" placeholder="deepseek-flash" autocomplete="off"></label>
             <label class="field"><i>API Key <span class="field-hint" id="apiKeyHint">未设置</span></i><input id="apiKey" type="password" placeholder="sk-..." autocomplete="off"></label>
           </div>
           <button type="button" class="link-btn" id="clearApiKey" hidden>清除已保存 API Key</button>
@@ -364,7 +410,8 @@ td{overflow-wrap:anywhere}
           <label class="check" style="margin-top:8px"><input id="apiMode" type="checkbox"><span>实验性：优先走页面接口（仅答题提交，失败自动回退点击）<small>这是答题提交开关，与启动参数 --api-only 无关。</small></span></label>
           <div class="btns" style="margin-top:10px"><button class="btn" id="btnResetBrowser" title="关闭浏览器并清空登录态，下次运行重新登录">重置浏览器</button></div>
           <div class="kv" style="margin-top:10px"><span>已答题目答案缓存</span><b id="cacheCount">0</b><button class="btn small" id="btnClearCache">清空</button></div>
-          <p class="muted" style="font-size:11.5px;margin:-4px 0 0">交卷后会把本次试卷每道题的正确答案存下来，下次遇到同一题直接复用（不只是错题）。</p>
+          <p class="muted" style="font-size:11.5px;margin:-4px 0 0">交卷后保存结果页提供的参考答案。</p>
+          <label class="field"><i>每个知识点最多尝试几轮</i><input id="maxAttempts" type="number" min="1" max="8" step="1" value="8"></label>
           <label class="field" style="margin-top:10px"><i>完成阈值（熟练度 ≥ 该值视为完成）</i>
             <span style="display:flex;gap:8px">
               <input id="completeThreshold" type="number" min="1" max="100" step="1" placeholder="100" style="flex:1">
@@ -417,7 +464,7 @@ td{overflow-wrap:anywhere}
   const MODE_LABEL = { mastery: '提升掌握度', video: '自动看视频', both: '两者都做' };
   const VIEWS = ['run', 'account', 'settings'];
   const TEXT_FIELDS = [
-    ['org', '#org'], ['user', '#user'], ['baseUrl', '#baseUrl'], ['model', '#model'],
+    ['org', '#org'], ['user', '#user'], ['baseUrl', '#baseUrl'], ['model', '#model'], ['agentModel', '#agentModel'],
     ['courseId', '#courseId'], ['classId', '#classId'], ['courseName', '#courseName']
   ];
 
@@ -430,6 +477,8 @@ td{overflow-wrap:anywhere}
     clearSecret: { pass: false, apiKey: false },
     secretSet: { pass: false, apiKey: false },
     lastResults: '',
+    selected: new Set(),
+    scannedCourse: null,
     autoScroll: true,
     pending: new Set(),
     server: null
@@ -542,17 +591,17 @@ td{overflow-wrap:anywhere}
 
   function renderResults(results) {
     const safe = Array.isArray(results) ? results : [];
-    const signature = JSON.stringify(safe.map((r) => [
-      r && r.title, r && r.mastery, r && r.correct, r && r.error
-    ]));
+    const signature = JSON.stringify([ui.server?.resultCourse, safe]);
     if (signature === ui.lastResults) return;
     ui.lastResults = signature;
     const body = $('#resultBody');
     body.replaceChildren();
+    const selectable = safe.filter(r => r.id && !['已达标', '进行中'].includes(r.status));
+    for (const id of ui.selected) if (!selectable.some(r => r.id === id)) ui.selected.delete(id);
     if (!safe.length) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
-      td.colSpan = 3;
+      td.colSpan = 5;
       td.className = 'muted';
       td.textContent = '暂无记录';
       tr.append(td);
@@ -564,18 +613,42 @@ td{overflow-wrap:anywhere}
       const tr = document.createElement('tr');
       const title = document.createElement('td');
       title.textContent = String(r.title == null ? '' : r.title);
-      const mastery = document.createElement('td');
-      if (r.error) {
-        const badge = document.createElement('span');
-        badge.className = 'bad';
-        badge.textContent = '失败';
-        mastery.append(badge);
-      } else {
-        mastery.textContent = (r.mastery == null ? '—' : String(r.mastery) + '%');
+      if (selectable.includes(r)) {
+        const choice = document.createElement('input');
+        choice.type = 'checkbox';
+        choice.checked = ui.selected.has(r.id);
+        choice.setAttribute('aria-label', '重试 ' + r.title);
+        choice.addEventListener('change', () => {
+          if (choice.checked) ui.selected.add(r.id);
+          else ui.selected.delete(r.id);
+          applyLocks();
+        });
+        title.prepend(choice);
       }
-      const correct = document.createElement('td');
-      correct.textContent = r.error ? '—' : (r.correct == null ? '—' : String(r.correct));
-      tr.append(title, mastery, correct);
+      const mastery = document.createElement('td');
+      mastery.textContent = r.mastery == null ? '—' : String(r.mastery) + '%';
+      const status = document.createElement('td');
+      const description = r.error || (r.status === '进行中' ? r.stage : r.status);
+      status.textContent = '第 ' + r.attempt + ' 轮 · ' + (r.error ? '运行错误 · ' : '') + description;
+      if (r.status === '已达标') status.className = 'ok';
+      if (r.status === '未达标' || r.status === '未读到结果') status.className = 'result-warn';
+      if (r.error) status.className = 'bad';
+      if (r.summary) {
+        const copy = document.createElement('button');
+        copy.className = 'btn small';
+        copy.textContent = '复制故障摘要';
+        copy.onclick = async () => {
+          try { await navigator.clipboard.writeText(r.summary); announce('故障摘要已复制', 'success'); }
+          catch { window.prompt('请复制故障摘要', r.summary); }
+        };
+        status.append(document.createElement('br'), copy);
+      }
+      tr.append(title, status, mastery);
+      for (const score of [r.firstScore, r.lastScore]) {
+        const cell = document.createElement('td');
+        cell.textContent = score ? score.correct + ' / ' + score.total : '—';
+        tr.append(cell);
+      }
       body.append(tr);
     }
   }
@@ -640,7 +713,7 @@ td{overflow-wrap:anywhere}
       if (!el || ui.dirty.has(key) || document.activeElement === el) continue;
       el.value = String(cfg[key] == null ? '' : cfg[key]);
     }
-    for (const [key, sel] of [['rate', '#rate'], ['workers', '#workers'], ['limit', '#limit']]) {
+    for (const [key, sel] of [['rate', '#rate'], ['workers', '#workers'], ['limit', '#limit'], ['maxAttempts', '#maxAttempts']]) {
       if (cfg[key] === undefined) continue;
       const el = $(sel);
       if (!el || document.activeElement === el || ui.dirty.has(key)) continue;
@@ -674,6 +747,10 @@ td{overflow-wrap:anywhere}
     for (const button of $$('[data-lock]')) {
       button.disabled = locked || ui.pending.has(button.id);
     }
+    $('#agentSend').disabled = !!current.agentBusy || ui.pending.has('agentSend');
+    if (!ui.pending.has('agentSend')) $('#agentSend').textContent = current.agentBusy ? '助手回复中…' : '发送消息';
+    $('#btnRetry').disabled ||= !ui.selected.size;
+    if (!ui.pending.has('btnRetry')) $('#btnRetry').textContent = ui.selected.size ? '重试选中项（' + ui.selected.size + '）' : '重试选中知识点';
     const stop = $('#btnStop');
     if (stop) stop.disabled = ui.pending.has('btnStop') || !current.running;
     const start = $('#btnStart');
@@ -716,6 +793,16 @@ td{overflow-wrap:anywhere}
 
   function renderState(s) {
     if (!s || typeof s !== 'object') return;
+    const messages = s.agentMessages || [];
+    if (JSON.stringify(messages) !== JSON.stringify(ui.server?.agentMessages || [])) {
+      const box = $('#agentMessages');
+      box.replaceChildren(...messages.map(m => {
+        const line = document.createElement('p');
+        line.textContent = (m.role === 'user' ? '你 · ' : '助手 · ') + m.text;
+        return line;
+      }));
+      box.scrollTop = box.scrollHeight;
+    }
     ui.server = s;
     if (s.config) fillConfig(s.config);
 
@@ -746,6 +833,8 @@ td{overflow-wrap:anywhere}
     $('#sDone').textContent = String(done);
     $('#sTotal').textContent = String(total);
     $('#sOk').textContent = String(Number(progress.ok) || 0);
+    $('#sMissing').textContent = String(Number(progress.missing) || 0);
+    $('#sIncomplete').textContent = String(Number(progress.incomplete) || 0);
     $('#sFail').textContent = String(Number(progress.fail) || 0);
     $('#bar').style.width = percent + '%';
     const bar = $('#progressBar');
@@ -757,6 +846,9 @@ td{overflow-wrap:anywhere}
     $('#runPhase').textContent = phase;
     $('#runPhase').title = phase;
     $('#statusCard').setAttribute('aria-busy', busy ? 'true' : 'false');
+    const score = s.firstRound || { correct: 0, total: 0, missing: 0 };
+    const rate = score.total ? (100 * score.correct / score.total).toFixed(1) + '%（' + score.correct + '/' + score.total + '）' : '—';
+    $('#firstRoundStats').textContent = '表内知识点首轮正确率 ' + rate + ' · 缺成绩 ' + score.missing + ' 项';
     renderResults(s.results);
     applyLocks();
   }
@@ -805,6 +897,7 @@ td{overflow-wrap:anywhere}
       if (key === 'pass' || key === 'apiKey') continue;
       if (key === 'rate') payload.rate = Number($('#rate').value);
       else if (key === 'workers') payload.workers = Number($('#workers').value);
+      else if (key === 'maxAttempts') payload.maxAttempts = Number($('#maxAttempts').value);
       else if (key === 'limit') payload.limit = Number($('#limit').value || 0);
       else if (key === 'apiMode') payload.apiMode = $('#apiMode').checked;
       else if (key === 'headless') payload.headless = $('#headless').checked;
@@ -898,7 +991,7 @@ td{overflow-wrap:anywhere}
     const el = $(sel);
     if (el) el.addEventListener('input', () => ui.dirty.add(key));
   }
-  for (const [key, sel] of [['rate', '#rate'], ['workers', '#workers'], ['limit', '#limit']]) {
+  for (const [key, sel] of [['rate', '#rate'], ['workers', '#workers'], ['limit', '#limit'], ['maxAttempts', '#maxAttempts']]) {
     const el = $(sel);
     if (el) el.addEventListener('input', () => { ui.dirty.add(key); syncSliders(); });
   }
@@ -959,7 +1052,7 @@ td{overflow-wrap:anywhere}
     catch (e) { announce('保存账号失败：' + e.message, 'error'); }
   });
   $('#btnSave2').addEventListener('click', async () => {
-    try { await saveConfig(['baseUrl', 'model', 'apiKey'], 'AI 设置已保存'); }
+    try { await saveConfig(['baseUrl', 'model', 'agentModel', 'apiKey'], 'AI 设置已保存'); }
     catch (e) { announce('保存 AI 设置失败：' + e.message, 'error'); }
   });
 
@@ -982,7 +1075,7 @@ td{overflow-wrap:anywhere}
     const button = $('#btnTestAI');
     setPending(button, true, '测试中…');
     try {
-      await saveConfig(['baseUrl', 'model', 'apiKey'], null);
+      await saveConfig(['baseUrl', 'model', 'agentModel', 'apiKey'], null);
       const result = await api('/api/test-ai', {});
       $('#aiHint').textContent = '连接成功：' + JSON.stringify(result.ans);
       announce('AI 连接成功', 'success');
@@ -1018,6 +1111,10 @@ td{overflow-wrap:anywhere}
     try {
       await saveConfig(['courseId', 'classId', 'courseName'], null);
       const result = await api('/api/scan-points', {});
+      ui.scannedCourse = { courseId: result.courseId, classId: result.classId };
+      const points = result.points.filter(p => p.id);
+      $('#trialPoint').replaceChildren(...points.map(p => new Option(p.title, p.id)));
+      $('#trialControls').hidden = !points.length;
       const summary = '待提升知识点 ' + result.todo + ' / ' + result.all;
       appendLocalLog(summary);
       announce(summary, 'success');
@@ -1028,27 +1125,60 @@ td{overflow-wrap:anywhere}
     }
   });
 
-  $('#btnStart').addEventListener('click', async () => {
+  $('#agentForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = $('#agentSend');
+    if (button.disabled) return;
+    setPending(button, true, '发送中…');
+    try {
+      const file = $('#agentImage').files[0];
+      const text = $('#agentPrompt').value.trim();
+      if (!text) throw new Error('请输入消息');
+      let image;
+      if (file) {
+        if (file.size > 1.4 * 1024 * 1024) throw new Error('图片超过 1.4 MiB');
+        image = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('图片读取失败'));
+          reader.readAsDataURL(file);
+        });
+      }
+      await api('/api/agent', { text, image });
+      $('#agentPrompt').value = '';
+      $('#agentImage').value = '';
+    } catch (e) { announce(e.message, 'error'); }
+    finally { setPending(button, false); }
+  });
+  $('#btnTrial').addEventListener('click', () => startRun($('#btnTrial'), ui.scannedCourse, [$('#trialPoint').value], true));
+  $('#btnRetry').addEventListener('click', () => startRun($('#btnRetry'), ui.server.resultCourse, [...ui.selected], false));
+  $('#btnStart').addEventListener('click', () => startRun($('#btnStart')));
+  async function startRun(button, scope, pointIds, trial) {
     const courseId = $('#courseId').value.trim();
     const classId = $('#classId').value.trim();
     if (!courseId || !classId) {
       announce('请先填写 courseId 和 classId，或扫描课程后选择', 'error');
+      $('#courseDetails').open = true;
       $('#courseId').focus();
       return;
     }
-    const button = $('#btnStart');
+    if (pointIds && (!scope || scope.courseId !== courseId || scope.classId !== classId || !pointIds.length)) {
+      announce('请选择当前课程的知识点，切换课程后请重新扫描', 'error');
+      return;
+    }
     setPending(button, true, '启动中…');
     try {
-      await saveConfig(['courseId', 'classId', 'courseName', 'rate', 'workers', 'apiMode', 'headless', 'reasoning', 'webSearch', 'completeThreshold', 'limit', 'mode'], null);
-      await api('/api/run', { mode: ui.mode });
-      appendLocalLog('任务已启动：' + MODE_LABEL[ui.mode]);
+      await saveConfig(['courseId', 'classId', 'courseName', 'rate', 'workers', 'apiMode', 'headless', 'reasoning', 'webSearch', 'completeThreshold', 'maxAttempts', 'limit', 'mode'], null);
+      const mode = pointIds ? 'mastery' : ui.mode;
+      await api('/api/run', pointIds ? { mode, ...scope, pointIds, trial } : { mode });
+      appendLocalLog('任务已启动：' + MODE_LABEL[mode]);
       announce('任务已启动：' + MODE_LABEL[ui.mode], 'success');
     } catch (e) {
       announce('启动失败：' + e.message, 'error');
     } finally {
       setPending(button, false);
     }
-  });
+  }
 
   if ($('#btnResetBrowser')) $('#btnResetBrowser').onclick = resetBrowser;
   $('#btnStop').addEventListener('click', async () => {
@@ -1066,6 +1196,7 @@ td{overflow-wrap:anywhere}
 
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !$('#view-run').hidden) {
+      if ($('#agentForm').contains(event.target)) { event.preventDefault(); $('#agentForm').requestSubmit(); return; }
       const button = $('#btnStart');
       if (!button.disabled) {
         event.preventDefault();

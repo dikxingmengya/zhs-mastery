@@ -225,6 +225,7 @@ export function validateConfigPatch(patch, defaults) {
       if (n === null) return { ok: false, error: key + ' 必须是数字' };
       if (key === 'rate' && (n < 0.5 || n > 4)) return { ok: false, error: 'rate 必须在 0.5-4 之间' };
       if (key === 'workers' && (!Number.isInteger(n) || n < 1 || n > 6)) return { ok: false, error: 'workers 必须是 1-6 的整数' };
+      if (key === 'maxAttempts' && (!Number.isInteger(n) || n < 1 || n > 8)) return { ok: false, error: '每个知识点最多可设置 1–8 轮' };
       if (key === 'limit' && (!Number.isInteger(n) || n < 0 || n > 100000)) return { ok: false, error: 'limit 必须是 0-100000 的整数' };
       clean[key] = n;
       continue;

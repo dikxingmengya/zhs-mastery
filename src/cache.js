@@ -49,15 +49,14 @@ export class AnswerCache {
   resolve(stem, options) {
     const hit = this.get(stem);
     if (!hit || !hit.letters) return '';
-    if (!hit.texts.length || !Array.isArray(options) || !options.length) return hit.letters;
+    if (!Array.isArray(options) || !options.length || hit.texts.length !== hit.letters.length) return '';
     const letters = [];
     for (const txt of hit.texts) {
-      const n = normText(txt);
-      const opt = options.find(o => normText(o.text) === n);
-      if (opt) letters.push(opt.letter);
+      const matches = options.filter(opt => normText(opt.text) === normText(txt));
+      if (matches.length !== 1 || letters.includes(matches[0].letter)) return '';
+      letters.push(matches[0].letter);
     }
-    // 文本对不上就退回原字母
-    return letters.length === hit.texts.length ? letters.join('') : hit.letters;
+    return letters.join('');
   }
 
   set(stem, letters, options) {
